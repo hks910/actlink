@@ -5,12 +5,14 @@ namespace App\Http\Controllers;
 use App\Models\Event;
 use App\Models\Member;
 use App\Models\SystemLog;
+use App\Traits\LogsSystemActivity;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
 class EventController extends Controller
 {
+    use LogsSystemActivity;
     /**
      * Display a listing of the resource.
      */
@@ -43,9 +45,8 @@ class EventController extends Controller
         $authUser = Auth::user();
         $isRegistered = false;
 
-        if ($authUser) {
-            $isRegistered = DB::table('eventParticipants')
-                ->where('memberId', $authUser->userId)
+        if ($authUser && $authUser->member) {
+            $isRegistered = $authUser->member->eventParticipants()
                 ->where('eventId', $id)
                 ->exists();
         }
@@ -84,19 +85,17 @@ class EventController extends Controller
             $member->save();
         }
 
-        DB::table('eventParticipants')->insert([
-        'memberId' => $member->memberId,
-        'eventId' => $event->eventId,
-        'registeredDate' => now(),
+        $event->eventParticipants()->create([
+            'memberId' => $member->memberId,
+            'registeredDate' => now(),
         ]);
 
-        // Log system
-        DB::table('system_logs')->insert([
-            'entityName' => 'Event',
-            'entityOperation' => 'Registered',
-            'OperationDescription' => 'User ' . $user->name . ' registered for event: ' . $event->eventName,
-            'Datetime' => now(),
-        ]);
+        // Log system activity
+        $this->logActivity(
+            'Event',
+            'Registered',
+            'User ' . $user->userName . ' registered for event: ' . $event->eventName
+        );
 
         return redirect()->route('event.detail', $id)->with('success', 'You have successfully registered for the event.');
     }
@@ -109,11 +108,14 @@ class EventController extends Controller
             return redirect()->route('login')->with('error', 'Please log in to view your registered events.');
         }
 
-        $registeredEvents = DB::table('eventParticipants')
-            ->join('events', 'eventParticipants.eventId', '=', 'events.eventId')
-            ->where('eventParticipants.memberId', $user->userId)
-            ->select('events.*', 'eventParticipants.registeredDate')
-            ->get();
+        $registeredEvents = $user->member->eventParticipants()
+            ->with('event')
+            ->get()
+            ->map(function ($participation) {
+                $event = $participation->event;
+                $event->registeredDate = $participation->registeredDate;
+                return $event;
+            });
 
         return view('registered.registered-events', compact('registeredEvents'));
     }

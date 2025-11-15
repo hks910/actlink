@@ -9,11 +9,12 @@ use App\Models\ShopItem;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use App\Traits\LogsSystemActivity;
+use App\Traits\HandlesImages;
 
 
 class OrganizerController extends Controller
 {
-    use LogsSystemActivity;
+    use LogsSystemActivity, HandlesImages;
     public function index(Request $request)
     {
         $user = Auth::user();
@@ -79,13 +80,7 @@ class OrganizerController extends Controller
             'sosmed' => 'nullable|string|max:255',
         ]);
 
-        if ($request->hasFile('image')) {
-            $imageFile = $request->file('image');
-            $fileContents = file_get_contents($imageFile);
-            $base64Image = base64_encode($fileContents);
-        } else {
-            $base64Image = null; 
-        }
+        $base64Image = $this->convertImageToBase64($request->file('image'));
 
         // Update the user data
         $user->userName = $request->name;
@@ -141,13 +136,7 @@ class OrganizerController extends Controller
             'event-type' => 'required|string',
         ]);
        
-        if ($request->hasFile('image')) {
-            $imageFile = $request->file('image');
-            $fileContents = file_get_contents($imageFile);
-            $base64Image = base64_encode($fileContents);
-        } else {
-            $base64Image = null; 
-        }
+        $base64Image = $this->convertImageToBase64($request->file('image'));
         
         $event = Event::create([
             'eventName' => $request->input('event-name'),
@@ -188,7 +177,7 @@ class OrganizerController extends Controller
     $event = Event::with('organizer.user')->findOrFail($id);
 
     // Update validation rules to allow null values
-    $request->validate([
+    $validatedData = $request->validate([
         'event-name' => 'nullable|string|max:255|min:5',
         'event-description' => 'nullable|string|max:255',
         'image' => 'nullable|image|mimes:jpeg,png,jpg|max:10240',
@@ -202,43 +191,26 @@ class OrganizerController extends Controller
 
     // Handle the optional image file
     if ($request->hasFile('image')) {
-        $imageFile = $request->file('image');
-        $fileContents = file_get_contents($imageFile);
-        $base64Image = base64_encode($fileContents);
-        $event->eventImage = $base64Image; // Update only if a new image is uploaded
+        $event->eventImage = $this->convertImageToBase64($request->file('image'));
     }
+
+    // Map form field names to model attributes
+    $fieldMapping = [
+        'event-name' => 'eventName',
+        'event-description' => 'eventDescription',
+        'event-date' => 'eventDate',
+        'event-location' => 'eventLocation',
+        'event-quota' => 'eventParticipantQuota',
+        'event-points' => 'eventPoints',
+        'event-type' => 'eventType',
+        'event-update' => 'eventUpdates',
+    ];
 
     // Update fields only if they are provided
-    if ($request->filled('event-name')) {
-        $event->eventName = $request->input('event-name');
-    }
-
-    if ($request->filled('event-description')) {
-        $event->eventDescription = $request->input('event-description');
-    }
-
-    if ($request->filled('event-date')) {
-        $event->eventDate = $request->input('event-date');
-    }
-
-    if ($request->filled('event-location')) {
-        $event->eventLocation = $request->input('event-location');
-    }
-
-    if ($request->filled('event-quota')) {
-        $event->eventParticipantQuota = $request->input('event-quota');
-    }
-
-    if ($request->filled('event-points')) {
-        $event->eventPoints = $request->input('event-points');
-    }
-
-    if ($request->filled('event-type')) {
-        $event->eventType = $request->input('event-type');
-    }
-
-    if ($request->filled('event-update')) {
-        $event->eventUpdates = $request->input('event-update');
+    foreach ($fieldMapping as $requestField => $modelField) {
+        if ($request->filled($requestField)) {
+            $event->$modelField = $request->input($requestField);
+        }
     }
 
     // Save the updated event
@@ -250,11 +222,20 @@ class OrganizerController extends Controller
     
     public function viewParticipant($id){
         $participants = EventParticipant::where('eventId', $id)
-        ->join('users', 'eventParticipants.memberId', '=', 'users.userId')
-        ->select('eventParticipants.*', 'users.userName', 'users.userEmail',
-            'users.userPhoneNumber',
-            'users.userImage')
-        ->get();
+            ->with('member.user:userId,userName,userEmail,userPhoneNumber,userImage')
+            ->get()
+            ->map(function ($participant) {
+                return (object) [
+                    'eventParticipantId' => $participant->eventParticipantId,
+                    'memberId' => $participant->memberId,
+                    'eventId' => $participant->eventId,
+                    'registeredDate' => $participant->registeredDate,
+                    'userName' => $participant->member->user->userName,
+                    'userEmail' => $participant->member->user->userEmail,
+                    'userPhoneNumber' => $participant->member->user->userPhoneNumber,
+                    'userImage' => $participant->member->user->userImage,
+                ];
+            });
 
         return view('organizer.event-participant', compact('participants'));
     }
@@ -263,28 +244,30 @@ class OrganizerController extends Controller
     {
         $searchTerm = $request->input('searchTerm');
     
-        $participants = EventParticipant::query()
-            ->join('users', 'eventParticipants.memberId', '=', 'users.userId')
-            ->leftJoin('members', 'users.userId', '=', 'members.memberId') // Adjust join type if necessary
-            ->select(
-                'users.userId', // Ensure DISTINCT operates correctly by fetching the user ID
-                'users.userName', 
-                'users.userEmail', 
-                'users.userPhoneNumber',
-                'users.userImage',
-                'members.memberDOB'
-            )
-            ->distinct(); // Apply DISTINCT on the entire select to avoid duplicate user entries
+        $query = EventParticipant::with('member.user:userId,userName,userEmail,userPhoneNumber,userImage')
+            ->whereHas('member.user', function ($q) use ($searchTerm) {
+                if (!empty($searchTerm)) {
+                    $q->where('userName', 'LIKE', '%' . $searchTerm . '%');
+                }
+            });
     
-        if (!empty($searchTerm)) {
-            $participants = $participants->where('users.userName', 'LIKE', '%' . $searchTerm . '%');
-        }
-    
-        $participants = $participants->get();
-    
-        foreach ($participants as $participant) {
-            $participant->age = \Carbon\Carbon::parse($participant->memberDOB)->age;
-        }
+        $participants = $query->get()
+            ->unique('memberId')
+            ->map(function ($participant) {
+                $age = $participant->member->memberDOB 
+                    ? \Carbon\Carbon::parse($participant->member->memberDOB)->age 
+                    : null;
+                
+                return (object) [
+                    'userId' => $participant->member->user->userId,
+                    'userName' => $participant->member->user->userName,
+                    'userEmail' => $participant->member->user->userEmail,
+                    'userPhoneNumber' => $participant->member->user->userPhoneNumber,
+                    'userImage' => $participant->member->user->userImage,
+                    'memberDOB' => $participant->member->memberDOB,
+                    'age' => $age,
+                ];
+            });
     
         return view('organizer.event-participant', compact('participants'));
     }
@@ -304,13 +287,7 @@ class OrganizerController extends Controller
             'product-quantity' => 'required|integer',
         ]);
 
-        if ($request->hasFile('image')) {
-            $imageFile = $request->file('image');
-            $fileContents = file_get_contents($imageFile);
-            $base64Image = base64_encode($fileContents);
-        } else {
-            $base64Image = null; 
-        }
+        $base64Image = $this->convertImageToBase64($request->file('image'));
 
         $product = ShopItem::create([
             'name' => $request->input('product-name'),

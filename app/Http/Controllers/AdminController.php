@@ -18,8 +18,8 @@ class AdminController extends Controller
     use LogsSystemActivity;
     public function index(Request $request)
     {
-     
-        $query = DB::table('system_logs'); 
+        $query = SystemLog::query();
+        
         if ($request->has('action') && $request->action) {
             $query->where('entityOperation', $request->action);
         }
@@ -34,7 +34,6 @@ class AdminController extends Controller
             $query->where('Datetime', '<=', $endDate);
         }
     
-        // Fetch paginated results using DB facade
         $logs = $query->paginate(10);
     
         return view('admin.admin', compact('logs'));
@@ -106,12 +105,11 @@ class AdminController extends Controller
 
         $user = Auth::user();
 
-        DB::table('system_logs')->insert([
-            'entityName' => 'Event',
-            'entityOperation' => 'Created',
-            'OperationDescription' => 'User ' . $user->userName . 'created new event:' . $event->eventName,
-            'Datetime' => now(),
-        ]);
+        $this->logActivity(
+            'Event',
+            'Created',
+            'User ' . $user->userName . ' created new event: ' . $event->eventName
+        );
 
 
 
@@ -156,12 +154,11 @@ class AdminController extends Controller
 
         $user = Auth::user();
 
-        DB::table('system_logs')->insert([
-            'entityName' => 'Event',
-            'entityOperation' => 'Updated',
-            'OperationDescription' => 'User ' .  $user->userName  . ' updated event:  ' . $event->eventName,
-            'Datetime' => now(),
-        ]);
+        $this->logActivity(
+            'Event',
+            'Updated',
+            'User ' . $user->userName . ' updated event: ' . $event->eventName
+        );
 
 
 
@@ -175,14 +172,11 @@ class AdminController extends Controller
 
         $user = Auth::user();
 
-        DB::table('system_logs')->insert([
-            'entityName' => 'Event',
-            'entityOperation' => 'Deleted',
-            'OperationDescription' => 'User ' . $user->userName . '  deleted event: ' . $event->eventName,
-            'Datetime' => now(),
-        ]);
-
-
+        $this->logActivity(
+            'Event',
+            'Deleted',
+            'User ' . $user->userName . ' deleted event: ' . $event->eventName
+        );
 
         $event->delete();
 
@@ -368,10 +362,24 @@ class AdminController extends Controller
             'memberPoints' => $validatedData['memberPoints'],
         ]);
 
-        // Jika role berubah menjadi organizer
+        // Handle role conversion
+        $this->handleRoleConversion($member, $validatedData);
+
+        return redirect()->route('admin.members.indexMember')->with('success', __('admin.member_updated'));
+    }
+
+    /**
+     * Handle member role conversion to organizer or other roles.
+     *
+     * @param Member $member
+     * @param array $validatedData
+     * @return void
+     */
+    private function handleRoleConversion(Member $member, array $validatedData): void
+    {
         if ($validatedData['userType'] === 'organizer') {
             Organizer::updateOrCreate(
-                ['organizerId' => $member->user->userId], // Cari berdasarkan organizerId
+                ['organizerId' => $member->user->userId],
                 [
                     'organizerAddress' => $validatedData['organizerAddress'],
                     'officialSocialMedia' => $validatedData['officialSocialMedia'],
@@ -379,11 +387,9 @@ class AdminController extends Controller
                 ]
             );
         } else {
-            // Hapus data organizer jika role bukan organizer
+            // Remove organizer data if role is not organizer
             Organizer::where('organizerId', $member->user->userId)->delete();
         }
-
-        return redirect()->route('admin.members.indexMember')->with('success', __('admin.member_updated'));
     }
 
     

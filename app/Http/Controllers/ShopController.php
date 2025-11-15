@@ -27,8 +27,7 @@ class ShopController extends Controller
         $user->member->memberPoints -= $item->price;
         $user->member->save();
 
-        DB::table('claimed_items')->insert([
-            'userId' => $user->userId,
+        $user->claimedItems()->create([
             'itemId' => $item->itemId,
         ]);
 

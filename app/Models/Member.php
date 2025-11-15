@@ -24,4 +24,12 @@ class Member extends Model
     {
         return $this->hasMany(EventParticipant::class, 'memberId', 'memberId');
     }
+
+    /**
+     * Scope to order members by points descending.
+     */
+    public function scopeOrderByPoints($query, $direction = 'desc')
+    {
+        return $query->orderBy('memberPoints', $direction);
+    }
 }

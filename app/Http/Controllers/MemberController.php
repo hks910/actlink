@@ -3,10 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\Event;
-use DB;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB as FacadesDB;
+use Illuminate\Support\Facades\DB;
 
 class MemberController extends Controller
 {
@@ -28,11 +27,15 @@ class MemberController extends Controller
     }
 
     public function leaderboard() {
-        $members = FacadesDB::table('members')
-        ->join('users', 'members.memberId', '=', 'users.userId')
-        ->select('users.userName', 'members.memberPoints')
-        ->orderBy('members.memberPoints', 'desc')
-        ->get();
+        $members = Member::with('user:userId,userName')
+            ->orderByPoints('desc')
+            ->get()
+            ->map(function ($member) {
+                return (object) [
+                    'userName' => $member->user->userName,
+                    'memberPoints' => $member->memberPoints,
+                ];
+            });
 
         return view('unregistered.leaderboard', compact('members'));
     }
